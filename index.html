@@ -4,20 +4,22 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>Electrostatic Dither</title>
-<meta name="claude:search" content="Live webcam video dithered into black dots by electrostatic halftoning (Schmaltz et al. 2010): dots are particles pulled toward dark areas, pushed off each other, and grown in or shrunk away only where the picture changes, so the dots stay still from frame to frame. Zoom and fineness sliders.">
+<meta name="claude:search" content="Live webcam video dithered into black dots by electrostatic halftoning (Schmaltz et al. 2010): dots are particles pulled toward dark areas, pushed off each other, and grown in or shrunk away only where the picture changes, so the dots stay still from frame to frame. Halftone mode lays separate layers of translucent dots over each other, in black or in cyan, magenta, yellow and black; Together mode makes all the dots of every layer push each other apart. Zoom and fineness sliders.">
 <link rel="stylesheet" href="https://chaimgoodmanstrauss.com/cgs-ui.css?v=2026121001">
 <script src="https://chaimgoodmanstrauss.com/cgs-ui.js?v=2026121001"></script>
-<script src="gpu.js"></script>
+<script src="gpu.js?v=2026121101"></script>
 <!--
   One file. S = settings (remembered). Source (webcam, or a moving test scene when there is no camera) is cropped to the
-  view's shape and to the middle 1/zoom, sampled on a GW×GH grid (GW = fineness / zoom) -> L (luminance), D (darkness)
-  -> (optical flow, off: RIDE_FLOW) -> particles step() -> drawn as round dots. All of that runs on WebGPU (gpu.js) when the
+  view's shape and to the middle 1/zoom, sampled on a GW×GH grid (GW = fineness / zoom) -> L (luminance) and one darkness
+  per layer (LY: one black layer; halftone: 3 translucent black ones; colour: C, M, Y, K) -> (optical flow, off: RIDE_FLOW)
+  -> each layer's particles step() -> drawn as round dots in the layer's ink. All of that runs on WebGPU (gpu.js) when the
   browser has it; the CPU code below is the fallback.
 -->
 <style>
   /* app-only: the view and the slider rows (the kit has no slider rows yet). Every other control comes from cgs-ui.css. */
   .cgs-stage { background:#170630; }
   #view { position:absolute; background:#fff; border-radius:4px; box-shadow:0 6px 24px rgba(0,0,0,.35); }
+  #modes { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:4px; }   /* the two choices (dots / halftone / together, black / colour) side by side */
   .row { display:grid; grid-template-columns:38% minmax(0,1fr) 2.8em; align-items:center; gap:6px; padding:5px 4px; }
   .row input { width:100%; margin:0; accent-color:var(--cgs-accent); height:32px; }
   .row output { font-size:var(--cgs-small); color:var(--cgs-accent); text-align:right; font-variant-numeric:tabular-nums; }
@@ -50,7 +52,7 @@
     </section>
     <section class="cgs-plate cgs-cpanel" data-key="dots" data-name="dots">
       <button type="button" class="cgs-ptog" data-tip="Dots" aria-label="Dots"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="12" r="2.2" fill="currentColor" stroke="none"/><circle cx="16" cy="12" r="2.2" fill="currentColor" stroke="none"/><path d="M5 12H2.5M4 10l-1.5 2L4 14M19 12h2.5M20 10l1.5 2-1.5 2M8 8V4.5M16 16v3.5"/></svg></button>
-      <div class="cgs-pbody"><div id="sliders"></div></div>
+      <div class="cgs-pbody"><div id="modes"><div class="cgs-icons cgs-choices" id="kind"></div><div class="cgs-icons cgs-choices" id="ink"></div></div><div id="sliders"></div></div>
     </section>
   </div>
 </aside>
@@ -59,14 +61,14 @@
 <script>
 {
 const SLUG = 'electrostatic-dither', KEY = SLUG + '-state';
-const DEF = { fine: 160, zoom: 1, dens: 1, size: 1 };
+const DEF = { fine: 160, zoom: 1, dens: 1, size: 1, kind: 'dots', ink: 'bw' };
 const S = { ...DEF };
 try { Object.assign(S, JSON.parse(localStorage.getItem(KEY)) || {}); } catch {}
 const remember = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch {} };
 const $ = id => document.getElementById(id);
 const stage = $('stage');
 let cv = $('view'), ctx = null, gpu = null;   // gpu: the WebGPU engine (gpu.js), or null for the CPU fallback
-let GW = 0, GH = 0, L, D, prevL = null, flow = null, paused = false;
+let GW = 0, GH = 0, L, prevL = null, flow = null, paused = false;
 // Dots don't ride the motion (user, 2026-12-11): no optical flow, so a dot moves only by the forces and dots come and go
 // where the picture changes. Set true to carry them along with the optical flow again.
 const RIDE_FLOW = false;
@@ -110,17 +112,18 @@ const RHO = .3, LSTEP = .125, NBIRTH = 3;   // RHO: dots per cell at full black
 // POLY: each dot gets its own fixed reach, ±POLY of the usual; equal dots pack into hexagonal patches that read as lines,
 // mixed sizes can't (as in glass vs. crystal). Fixed per dot, so it adds no flicker. 0 = all alike.
 const POLY = .15;
-let px, py, pl, pst, ps, np = 0;             // position, life (size 0..1), state (1 live, 2 shrinking away), reach factor
-function initParticles() { const c = GW * GH; px = new Float32Array(c); py = new Float32Array(c); pl = new Float32Array(c); pst = new Uint8Array(c); ps = new Float32Array(c); np = 0; }
-function step() {
-  const W = GW, H = GH, n = W * H;
+// one particle family per layer (LY): px, py position, pl life (size 0..1), pst state (1 live, 2 shrinking away), ps reach factor
+function initParticles(ly) { const c = GW * GH; Object.assign(ly, { px: new Float32Array(c), py: new Float32Array(c), pl: new Float32Array(c), pst: new Uint8Array(c), ps: new Float32Array(c), np: 0 }); }
+// births, deaths, life and the flow, for one layer; leaves its target field in ly.T
+function grow(ly) {
+  const W = GW, H = GH, n = W * H, { px, py, pl, pst, ps, D } = ly; let np = ly.np;
   for (let p = np - 1; p >= 0; p--) {
     if (pst[p] === 2) { pl[p] -= LSTEP; if (pl[p] <= 0) { np--; px[p] = px[np]; py[p] = py[np]; pl[p] = pl[np]; pst[p] = pst[np]; ps[p] = ps[np]; continue; } }
     else pl[p] = Math.min(1, pl[p] + LSTEP);
     if (flow) { px[p] += bil(flow.U, W, H, px[p], py[p]); py[p] += bil(flow.V, W, H, px[p], py[p]); }
     px[p] = Math.min(W - .01, Math.max(0, px[p])); py[p] = Math.min(H - .01, Math.max(0, py[p]));
   }
-  const T = new Float32Array(n); for (let i = 0; i < n; i++) T[i] = RHO * D[i]; blurSep(T, T, W, H, 6, 2.5);
+  const T = ly.T = new Float32Array(n); for (let i = 0; i < n; i++) T[i] = RHO * D[i]; blurSep(T, T, W, H, 6, 2.5);
   const bs = 8, nbx = Math.ceil(W / bs), nby = Math.ceil(H / bs), nb = nbx * nby, cnt = new Float32Array(nb), tgt = new Float32Array(nb), who = new Int32Array(nb).fill(-1);
   for (let i = 0; i < n; i++) tgt[((i / W | 0) / bs | 0) * nbx + ((i % W) / bs | 0)] += RHO * D[i];
   for (let p = 0; p < np; p++) { if (pst[p] !== 1) continue;
@@ -130,31 +133,68 @@ function step() {
       for (let t = 0; t < 16 && made < Math.min(NBIRTH, Math.round(d)) && np < px.length; t++) { const x = bx + Math.random() * bs, y = by + Math.random() * bs;
         if (x < W && y < H && Math.random() < D[(y | 0) * W + (x | 0)]) { px[np] = x; py[np] = y; pl[np] = 0; pst[np] = 1; ps[np] = 1 + POLY * (2 * Math.random() - 1); np++; made++; } } }
     else if (d < -.7 && who[b] >= 0) pst[who[b]] = 2; }
-  for (let it = 0; it < 2; it++) {
-    const P = new Float32Array(n); for (let p = 0; p < np; p++) if (pst[p] === 1) P[(py[p] | 0) * W + (px[p] | 0)] += 1; blurSep(P, P, W, H, 6, 2.5);
-    const phi = new Float32Array(n); for (let i = 0; i < n; i++) phi[i] = P[i] - T[i];
-    const cs = 4, gx = Math.ceil(W / cs), gy = Math.ceil(H / cs), head = new Int32Array(gx * gy).fill(-1), next = new Int32Array(np);
-    for (let p = 0; p < np; p++) { if (pst[p] !== 1) continue; const c = (py[p] / cs | 0) * gx + (px[p] / cs | 0); next[p] = head[c]; head[c] = p; }
-    const fx = new Float32Array(np), fy = new Float32Array(np);
-    for (let p = 0; p < np; p++) { if (pst[p] !== 1) continue; const x = px[p], y = py[p];
-      fx[p] = -4 * (bil(phi, W, H, x + 1, y) - bil(phi, W, H, x - 1, y)); fy[p] = -4 * (bil(phi, W, H, x, y + 1) - bil(phi, W, H, x, y - 1));
-      const R = Math.min(4, 1.15 / Math.sqrt(Math.max(bil(T, W, H, x, y), .02))), cx = x / cs | 0, cy = y / cs | 0;
-      for (let j = cy - 1; j <= cy + 1; j++) for (let i = cx - 1; i <= cx + 1; i++) { if (i < 0 || j < 0 || i >= gx || j >= gy) continue;
-        for (let q = head[j * gx + i]; q >= 0; q = next[q]) { if (q === p) continue; const dx = x - px[q], dy = y - py[q], d = Math.hypot(dx, dy);
-          const Rq = Math.min(4, R * (ps[p] + ps[q]) / 2); if (d < Rq && d > 1e-4) { const f = .35 * (1 - d / Rq) / d; fx[p] += f * dx; fy[p] += f * dy; } } } }
-    for (let p = 0; p < np; p++) { const m = Math.hypot(fx[p], fy[p]); if (m < .06) continue; const s = (m > .4 ? .4 / m : 1) * (1 - .06 / m);   // dead zone: settled dots stay put
-      px[p] = Math.min(W - .01, Math.max(0, px[p] + fx[p] * s)); py[p] = Math.min(H - .01, Math.max(0, py[p] + fy[p] * s)); } }
-  draw();
+  ly.np = np;
 }
+// two relaxation steps for a group of layers that push each other: each dot is pulled by its own layer's phi, and pushed by
+// every dot of the group, with the reach from the group's targets added up (apart: each layer its own group; together: one group)
+function relax(group) {
+  const W = GW, H = GH, n = W * H, cs = 4, gx = Math.ceil(W / cs), gy = Math.ceil(H / cs);
+  let Tg = group[0].T; if (group.length > 1) { Tg = new Float32Array(n); for (const ly of group) for (let i = 0; i < n; i++) Tg[i] += ly.T[i]; }
+  const base = []; let tot = 0; for (const ly of group) { base.push(tot); tot += ly.np; }   // dot j of layer k is number base[k] + j
+  for (let it = 0; it < 2; it++) {
+    for (const ly of group) { const P = new Float32Array(n); for (let p = 0; p < ly.np; p++) if (ly.pst[p] === 1) P[(ly.py[p] | 0) * W + (ly.px[p] | 0)] += 1; blurSep(P, P, W, H, 6, 2.5);
+      for (let i = 0; i < n; i++) P[i] -= ly.T[i]; ly.phi = P; }
+    const head = new Int32Array(gx * gy).fill(-1), next = new Int32Array(tot), X = new Float32Array(tot), Y = new Float32Array(tot), S2 = new Float32Array(tot);
+    group.forEach((ly, k) => { for (let p = 0; p < ly.np; p++) { const q = base[k] + p; X[q] = ly.px[p]; Y[q] = ly.py[p]; S2[q] = ly.ps[p]; if (ly.pst[p] !== 1) continue;
+      const c = (Y[q] / cs | 0) * gx + (X[q] / cs | 0); next[q] = head[c]; head[c] = q; } });
+    const fx = new Float32Array(tot), fy = new Float32Array(tot);
+    group.forEach((ly, k) => { const phi = ly.phi;
+      for (let p = 0; p < ly.np; p++) { if (ly.pst[p] !== 1) continue; const g = base[k] + p, x = X[g], y = Y[g];
+        fx[g] = -4 * (bil(phi, W, H, x + 1, y) - bil(phi, W, H, x - 1, y)); fy[g] = -4 * (bil(phi, W, H, x, y + 1) - bil(phi, W, H, x, y - 1));
+        const R = Math.min(4, 1.15 / Math.sqrt(Math.max(bil(Tg, W, H, x, y), .02))), cx = x / cs | 0, cy = y / cs | 0;
+        for (let j = cy - 1; j <= cy + 1; j++) for (let i = cx - 1; i <= cx + 1; i++) { if (i < 0 || j < 0 || i >= gx || j >= gy) continue;
+          for (let q = head[j * gx + i]; q >= 0; q = next[q]) { if (q === g) continue; const dx = x - X[q], dy = y - Y[q], d = Math.hypot(dx, dy);
+            const Rq = Math.min(4, R * (S2[g] + S2[q]) / 2); if (d < Rq && d > 1e-4) { const f = .35 * (1 - d / Rq) / d; fx[g] += f * dx; fy[g] += f * dy; } } } } });
+    group.forEach((ly, k) => { for (let p = 0; p < ly.np; p++) { const g = base[k] + p, m = Math.hypot(fx[g], fy[g]); if (m < .06) continue;
+      const s = (m > .4 ? .4 / m : 1) * (1 - .06 / m);   // dead zone: settled dots stay put
+      ly.px[p] = Math.min(W - .01, Math.max(0, ly.px[p] + fx[g] * s)); ly.py[p] = Math.min(H - .01, Math.max(0, ly.py[p] + fy[g] * s)); } });
+  }
+}
+function step() { LY.forEach(grow); (S.kind === 'mix' ? [LY] : LY.map(ly => [ly])).forEach(relax); draw(); }
 // density d: the grid is d× as fine, so a cell is 1/d as wide; radius in cells × d^1.5 makes the drawn dot √d of its size at d = 1
 // dot size: the drawn radius only (the repulsive reach, and so the spacing, is unchanged)
 const dotK = () => S.dens ** 1.5 * S.size;
 function draw() {
   if (gpu) return gpu.draw();
   const sx = cv.width / GW, sy = cv.height / GH, r = Math.sqrt(sx * sy / (Math.PI * RHO)) * dotK();
-  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height); ctx.fillStyle = 'rgb(22,24,29)'; ctx.beginPath();
-  for (let p = 0; p < np; p++) { const l = pl[p], k = r * Math.sqrt(l * l * (3 - 2 * l)), x = px[p] * sx, y = py[p] * sy; if (k < .2) continue; ctx.moveTo(x + k, y); ctx.arc(x, y, k, 0, 6.2832); }   // area eases in/out
-  ctx.fill();
+  ctx.globalCompositeOperation = 'source-over'; ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height);
+  for (const ly of LY) { if (!ly.px) continue; const { px, py, pl, np } = ly;
+    ctx.globalCompositeOperation = ly.blend === 'mul' ? 'multiply' : 'source-over';   // one path per layer: its own dots don't darken each other
+    ctx.fillStyle = `rgba(${ly.ink.map(v => Math.round(255 * v))},${ly.a})`; ctx.beginPath();
+    for (let p = 0; p < np; p++) { const l = pl[p], k = r * Math.sqrt(l * l * (3 - 2 * l)), x = px[p] * sx, y = py[p] * sy; if (k < .2) continue; ctx.moveTo(x + k, y); ctx.arc(x, y, k, 0, 6.2832); }   // area eases in/out
+    ctx.fill(); }
+  ctx.globalCompositeOperation = 'source-over';
+}
+
+// ---------- layers: kind (dots / halftone / together) × ink (black / colour) ----------
+// dots: solid ink, a later layer covers an earlier one. halftone: separate layers of translucent dots, each multiplied onto
+// what is under it, so overlaps mix (cyan on yellow reads green) and the black layers build up grey in steps.
+// together (user, 2026-12-11: "all the dots of all colors interact and repulse"): halftone's layers and inks, but every dot
+// pushes every other, whatever its layer, so the colours sit side by side instead of over each other.
+// Each layer's darkness d is what it must cover so the layers together give the picture's tone (ink opacity a: coverage d·a).
+const INKS = { K: [22 / 255, 24 / 255, 29 / 255], C: [0, .63, .89], M: [.93, 0, .55], Y: [1, .93, 0] };
+const HALF_A = .55, HALF_N = 3, COL_A = .85;   // halftone: 3 black layers at 55% (together 91% at most); colour inks at 85%
+let LY = [];
+function makeLayers() {
+  const half = S.kind !== 'dots', col = S.ink === 'color';
+  const mk = (ink, a, f) => ({ ink: INKS[ink], a, blend: half ? 'mul' : 'over', f });
+  // f(r, g, b, lum) -> this layer's darkness, 0..1. Colour: c, m, y = 1 − r, g, b; k = min of them (all grey goes to black)
+  const cmyk = (r, g, b) => { const c = 1 - r, m = 1 - g, y = 1 - b, k = Math.min(c, m, y), w = 1 - k + 1e-6; return [(c - k) / w, (m - k) / w, (y - k) / w, k]; };
+  if (col) { const a = half ? COL_A : 1, at = j => (r, g, b) => Math.min(1, cmyk(r, g, b)[j] / a);
+    LY = [mk('Y', a, at(2)), mk('M', a, at(1)), mk('C', a, at(0)), mk('K', a, at(3))]; }   // light to dark: with solid ink the darker lies on top
+  else if (half) LY = Array.from({ length: HALF_N }, () => mk('K', HALF_A, (r, g, b, l) => Math.min(1, (1 - l ** (1 / HALF_N)) / HALF_A)));   // (1 − a·d)^3 = lum
+  else LY = [mk('K', 1, (r, g, b, l) => 1 - l)];
+  GW = GH = 0;   // rebuild at the next frame
 }
 
 // ---------- sliders ----------
@@ -175,6 +215,16 @@ for (const s of SL) {
   $('sliders').appendChild(r);
 }
 
+const ico = b => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${b}</svg>`;
+cgsUI.choices({ el: '#kind', cols: 3, value: S.kind, onPick: k => { S.kind = k; remember(); makeLayers(); }, items: [
+  { key: 'dots', name: 'Dots', tip: 'one layer of solid dots', icon: ico('<circle cx="8" cy="9" r="3.2" fill="currentColor" stroke="none"/><circle cx="16" cy="9" r="3.2" fill="currentColor" stroke="none"/><circle cx="12" cy="16.5" r="3.2" fill="currentColor" stroke="none"/>') },
+  { key: 'half', name: 'Halftone', tip: 'separate layers of translucent dots over each other', icon: ico('<circle cx="9.5" cy="10" r="5.5" fill="currentColor" fill-opacity=".35"/><circle cx="14.5" cy="14" r="5.5" fill="currentColor" fill-opacity=".35"/>') },
+  { key: 'mix', name: 'Together', tip: 'the same layers, but all the dots, of every colour, push each other apart', icon: ico('<circle cx="6" cy="12" r="3" fill="currentColor" fill-opacity=".35"/><circle cx="18" cy="12" r="3" fill="currentColor" fill-opacity=".35"/><path d="M10 12h4M11.5 10l-1.5 2 1.5 2M12.5 10l1.5 2-1.5 2"/>') } ] });
+cgsUI.choices({ el: '#ink', cols: 2, value: S.ink, onPick: k => { S.ink = k; remember(); makeLayers(); }, items: [
+  { key: 'bw', name: 'Black and white', icon: ico('<circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor" stroke="none"/>') },
+  { key: 'color', name: 'Colour', tip: 'cyan, magenta, yellow and black dots', icon: ico('<circle cx="12" cy="8.5" r="5"/><circle cx="8.5" cy="14.5" r="5"/><circle cx="15.5" cy="14.5" r="5"/>') } ] });
+makeLayers();
+
 // ---------- source: webcam, or a moving test scene ----------
 const vid = $('vid'), src = document.createElement('canvas'), sg = src.getContext('2d', { willReadFrequently: true });
 let stream = null;
@@ -189,8 +239,8 @@ $('cam').onclick = () => { $('cam').blur(); stream ? camOff() : camOn(); };
 function testScene(g, W, H, t) {
   const gr = g.createLinearGradient(0, 0, W, 0); gr.addColorStop(0, '#000'); gr.addColorStop(1, '#fff'); g.fillStyle = gr; g.fillRect(0, 0, W, H);
   const x = W * (.5 + .3 * Math.sin(t * .7)), y = H * (.45 + .25 * Math.sin(t * 1.1)), r = Math.min(W, H) * .25, rg = g.createRadialGradient(x - r * .4, y - r * .4, r * .1, x, y, r);
-  rg.addColorStop(0, '#fff'); rg.addColorStop(1, '#333'); g.fillStyle = rg; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill();
-  g.save(); g.translate(W * .5, H * .8); g.rotate(t * .5); g.fillStyle = '#777'; g.fillRect(-W * .3, -H * .04, W * .6, H * .08); g.restore();
+  rg.addColorStop(0, '#fff'); rg.addColorStop(1, '#a02a33'); g.fillStyle = rg; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill();   // in colour for the colour mode
+  g.save(); g.translate(W * .5, H * .8); g.rotate(t * .5); g.fillStyle = '#3a7bd5'; g.fillRect(-W * .3, -H * .04, W * .6, H * .08); g.restore();
 }
 function grab() {
   if (src.width !== GW || src.height !== GH) { src.width = GW; src.height = GH; }
@@ -200,7 +250,8 @@ function grab() {
     cw /= S.zoom; ch /= S.zoom;
     sg.save(); sg.translate(GW, 0); sg.scale(-1, 1); sg.drawImage(vid, (w - cw) / 2, (h - ch) / 2, cw, ch, 0, 0, GW, GH); sg.restore(); }
   const d = sg.getImageData(0, 0, GW, GH).data;
-  for (let i = 0, j = 0; i < GW * GH; i++, j += 4) { L[i] = (.2126 * d[j] + .7152 * d[j + 1] + .0722 * d[j + 2]) / 255; D[i] = 1 - L[i]; }
+  for (let i = 0, j = 0; i < GW * GH; i++, j += 4) { const r = d[j] / 255, g = d[j + 1] / 255, b = d[j + 2] / 255, l = L[i] = .2126 * r + .7152 * g + .0722 * b;
+    for (const ly of LY) { const v = ly.f(r, g, b, l); ly.D[i] = v; ly.L[i] = 1 - v; } }
   return true;
 }
 
@@ -219,25 +270,26 @@ function frame(t) {
   const vw = Math.max(0, stage.clientWidth - 40), vh = Math.max(0, stage.clientHeight - top - bot);
   const dpr = Math.min(2, devicePixelRatio || 1), cw = Math.round(vw * dpr), ch = Math.round(vh * dpr);
   if (!cw || !ch) return;
-  if (cv.width !== cw || cv.height !== ch) { cv.width = cw; cv.height = ch; Object.assign(cv.style, { left: '20px', top: top + 'px', width: vw + 'px', height: vh + 'px' }); if (GW && (gpu || np)) draw(); }
+  if (cv.width !== cw || cv.height !== ch) { cv.width = cw; cv.height = ch; Object.assign(cv.style, { left: '20px', top: top + 'px', width: vw + 'px', height: vh + 'px' }); if (GW && (gpu || LY.some(ly => ly.np))) draw(); }
   if (paused || t - lastT < 30) return; lastT = t;
   // zoom: fewer, bigger dots, from the middle 1/zoom of the picture; density: fewer cells (wider spacing), dots drawn smaller
   const w = even(S.fine * S.dens / S.zoom), h = even(w * ch / cw);
   if (gpu && gpu.lost) { useCpu('The GPU stopped: using the CPU'); return; }
   if (gpu && gpu.busy) return;                                // GPU still on the last frame: skip, don't queue up
-  if (w !== GW || h !== GH) { GW = w; GH = h; L = new Float32Array(GW * GH); D = new Float32Array(GW * GH); prevL = null; gpu ? gpu.resize(GW, GH) : initParticles(); }
+  if (w !== GW || h !== GH) { GW = w; GH = h; L = new Float32Array(GW * GH); prevL = null;
+    for (const ly of LY) { ly.L = new Float32Array(GW * GH); ly.D = new Float32Array(GW * GH); ly.prevL = null; if (!gpu) initParticles(ly); }
+    if (gpu) gpu.resize(GW, GH, LY, S.kind === 'mix'); }
   if (!grab()) return;
   if (gpu) gpu.setDot(dotK());
-  const pl = RIDE_FLOW ? prevL : null;
-  if (gpu) gpu.step(L, pl);
-  else { flow = pl ? lk(pl, L) : null; step(); }
-  prevL = L.slice();
+  if (gpu) gpu.step(LY.map(ly => ly.L), RIDE_FLOW && LY[0].prevL ? LY[0].prevL : null);   // GPU: the flow of layer 0's lightness
+  else { flow = RIDE_FLOW && prevL ? lk(prevL, L) : null; step(); }   // CPU: one flow (of the luminance) carries every layer
+  prevL = L.slice(); if (RIDE_FLOW) LY[0].prevL = LY[0].L.slice();
 }
 
 // ---------- standards: collapsible panels, full screen, copy state ----------
 cgsUI.cpanels({ root: '#cp', key: SLUG + '-panels', defaultOpen: ['camera', 'dots'] });
 cgsUI.fullscreen();
-cgsUI.copyState({ name: 'Electrostatic Dither', slug: SLUG, collect: () => ({ ...S, camera: !!stream, engine: gpu ? 'webgpu' : 'cpu' }) });
+cgsUI.copyState({ name: 'Electrostatic Dither', slug: SLUG, collect: () => ({ ...S, layers: LY.length, camera: !!stream, engine: gpu ? 'webgpu' : 'cpu' }) });
 setGo(false);
 // engine: WebGPU if the browser has it (fineness up to 1200), else the CPU (up to 480)
 function useCpu(msg) {
