@@ -18,6 +18,7 @@
 <style>
   /* app-only: the view and the slider rows (the kit has no slider rows yet). Every other control comes from cgs-ui.css. */
   .cgs-stage { background:#170630; }
+  #stage { touch-action:none; }   /* two-finger pinches zoom the picture, not the page */
   #view { position:absolute; background:#fff; border-radius:4px; box-shadow:0 6px 24px rgba(0,0,0,.35); }
   #modes { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:4px; }   /* the two choices (dots / halftone / together, black / colour) side by side */
   .row { display:grid; grid-template-columns:38% minmax(0,1fr) 2.8em; align-items:center; gap:6px; padding:5px 4px; }
@@ -32,12 +33,12 @@
 </div>
 <div class="cgs-apptitle"><h1 class="cgs-big">Electrostatic Dither</h1>
   <div class="cgs-titlelinks">
-    <a href="https://scholar.google.com/scholar?q=Electrostatic+halftoning+Schmaltz+Gwosdek+Bruhn+Weickert" target="_blank" rel="noopener">Schmaltz, Gwosdek, Bruhn, Weickert (2010), Electrostatic halftoning</a>
+    <a href="https://scholar.google.com/scholar?q=Electrostatic+halftoning+Schmaltz+Gwosdek+Bruhn+Weickert" target="_blank" rel="noopener">Based on Electrostatic halftoning (2010), by Schmaltz, Gwosdek, Bruhn and Weickert.</a>
   </div>
 </div>
 
 <aside class="cgs-panel">
-  <div class="cgs-paneltitle"><h2 class="cgs-pbig">Dots</h2><h3>that push apart<br>and settle in place</h3></div>
+  <div class="cgs-paneltitle"><h2 class="cgs-pbig">Stable<br>Halftones</h2><h3>from dots<br>that push apart</h3></div>
   <div class="cgs-cpanels" id="cp">
     <section class="cgs-plate cgs-cpanel" data-key="camera" data-name="camera">
       <button type="button" class="cgs-ptog" data-tip="Camera" aria-label="Camera"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8a2 2 0 0 1 2-2h2l1.5-2h7L17 6h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><circle cx="12" cy="12.5" r="3.6"/></svg></button>
@@ -199,7 +200,7 @@ function makeLayers() {
 
 // ---------- sliders ----------
 const SL = [
-  { k: 'zoom', lab: 'Zoom', min: 1, max: 4, step: .25, fmt: v => (+v).toFixed(2), tip: 'Enlarge the dots and the picture (cropped to the middle)' },
+  { k: 'zoom', lab: 'Zoom', min: 1, max: 4, step: .05, fmt: v => (+v).toFixed(2), tip: 'Enlarge the dots and the picture (cropped to the middle); or wheel / pinch on the picture' },
   { k: 'dens', lab: 'Density', min: .2, max: 1, step: .05, fmt: v => (+v).toFixed(2), tip: 'Lower: fewer dots, spaced wider and drawn smaller' },
   { k: 'size', lab: 'Dot size', min: .3, max: 2, step: .05, fmt: v => (+v).toFixed(2), tip: 'How big each dot is drawn; spacing (the push between dots) stays the same' },
   { k: 'fine', lab: 'Fineness', min: 60, max: 1200, step: 20, fmt: v => v, tip: 'Smaller, more numerous dots: cells across the view at zoom 1' },
@@ -224,6 +225,23 @@ cgsUI.choices({ el: '#ink', cols: 2, value: S.ink, onPick: k => { S.ink = k; rem
   { key: 'bw', name: 'Black and white', icon: ico('<circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor" stroke="none"/>') },
   { key: 'color', name: 'Colour', tip: 'cyan, magenta, yellow and black dots', icon: ico('<circle cx="12" cy="8.5" r="5"/><circle cx="8.5" cy="14.5" r="5"/><circle cx="15.5" cy="14.5" r="5"/>') } ] });
 makeLayers();
+
+// ---------- zoom by wheel / trackpad pinch / two-finger touch pinch on the picture (user, 2026-12-11) ----------
+const setZoom = z => { z = Math.min(4, Math.max(1, Math.round(z * 20) / 20)); if (z === S.zoom) return; inputs.zoom.value = z; inputs.zoom.oninput(); };
+let zoomAcc = null;   // the unrounded zoom while a gesture lasts, so small steps add up
+stage.addEventListener('wheel', e => { e.preventDefault();
+  const dy = e.deltaY * (e.deltaMode === 1 ? 16 : 1);   // lines -> pixels
+  zoomAcc = (zoomAcc ?? S.zoom) * Math.exp(-dy * (e.ctrlKey ? .01 : .0015));   // ctrlKey: a trackpad pinch, which comes in small steps
+  zoomAcc = Math.min(4, Math.max(1, zoomAcc)); setZoom(zoomAcc);
+  clearTimeout(stage.zt); stage.zt = setTimeout(() => zoomAcc = null, 300); }, { passive: false });
+const touches = new Map(); let pinch = null;
+const spread = () => { const [a, b] = [...touches.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
+stage.addEventListener('pointerdown', e => { if (e.pointerType !== 'touch') return; touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (touches.size === 2) pinch = { d: spread(), z: S.zoom }; });
+stage.addEventListener('pointermove', e => { if (!touches.has(e.pointerId)) return; touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pinch && touches.size === 2) setZoom(pinch.z * spread() / Math.max(1, pinch.d)); });
+const lift = e => { touches.delete(e.pointerId); if (touches.size < 2) pinch = null; };
+for (const t of ['pointerup', 'pointercancel', 'pointerleave']) stage.addEventListener(t, lift);
 
 // ---------- source: webcam, or a moving test scene ----------
 const vid = $('vid'), src = document.createElement('canvas'), sg = src.getContext('2d', { willReadFrequently: true });
