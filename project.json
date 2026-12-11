@@ -1,0 +1,8 @@
+{
+  "name": "Electrostatic Dither",
+  "cat": "",
+  "icon": "",
+  "desc": "Live video dithered into dots that push apart and ride the motion (Schmaltz et al. electrostatic halftoning).",
+  "path": "electrostatic-dither/",
+  "live": false
+}

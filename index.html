@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="en" class="cgs-app">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Electrostatic Dither</title>
+<meta name="claude:search" content="Live webcam video dithered into black dots by electrostatic halftoning (Schmaltz et al. 2010): dots are particles pulled toward dark areas, pushed off each other, and grown in or shrunk away only where the picture changes, so the dots stay still from frame to frame. Zoom and fineness sliders.">
+<link rel="stylesheet" href="https://chaimgoodmanstrauss.com/cgs-ui.css?v=2026121001">
+<script src="https://chaimgoodmanstrauss.com/cgs-ui.js?v=2026121001"></script>
+<script src="gpu.js"></script>
+<!--
+  One file. S = settings (remembered). Source (webcam, or a moving test scene when there is no camera) is cropped to the
+  view's shape and to the middle 1/zoom, sampled on a GW×GH grid (GW = fineness / zoom) -> L (luminance), D (darkness)
+  -> (optical flow, off: RIDE_FLOW) -> particles step() -> drawn as round dots. All of that runs on WebGPU (gpu.js) when the
+  browser has it; the CPU code below is the fallback.
+-->
+<style>
+  /* app-only: the view and the slider rows (the kit has no slider rows yet). Every other control comes from cgs-ui.css. */
+  .cgs-stage { background:#170630; }
+  #view { position:absolute; background:#fff; border-radius:4px; box-shadow:0 6px 24px rgba(0,0,0,.35); }
+  .row { display:grid; grid-template-columns:38% minmax(0,1fr) 2.8em; align-items:center; gap:6px; padding:5px 4px; }
+  .row input { width:100%; margin:0; accent-color:var(--cgs-accent); height:32px; }
+  .row output { font-size:var(--cgs-small); color:var(--cgs-accent); text-align:right; font-variant-numeric:tabular-nums; }
+</style>
+</head>
+<body class="cgs-app">
+
+<div class="cgs-stage" id="stage">
+  <canvas id="view" aria-label="Dithered video"></canvas>
+</div>
+<div class="cgs-apptitle"><h1 class="cgs-big">Electrostatic Dither</h1>
+  <div class="cgs-titlelinks">
+    <a href="https://scholar.google.com/scholar?q=Electrostatic+halftoning+Schmaltz+Gwosdek+Bruhn+Weickert" target="_blank" rel="noopener">Schmaltz, Gwosdek, Bruhn, Weickert (2010), Electrostatic halftoning</a>
+  </div>
+</div>
+
+<aside class="cgs-panel">
+  <div class="cgs-paneltitle"><h2 class="cgs-pbig">Dots</h2><h3>that push apart<br>and settle in place</h3></div>
+  <div class="cgs-cpanels" id="cp">
+    <section class="cgs-plate cgs-cpanel" data-key="camera" data-name="camera">
+      <button type="button" class="cgs-ptog" data-tip="Camera" aria-label="Camera"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8a2 2 0 0 1 2-2h2l1.5-2h7L17 6h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><circle cx="12" cy="12.5" r="3.6"/></svg></button>
+      <div class="cgs-pbody">
+        <div class="cgs-icons cgs-big" style="--cgs-cols:3">
+          <button class="cgs-ib" id="cam" type="button" data-tip="Webcam on / off (asks permission the first time)" aria-label="Webcam on or off"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8a2 2 0 0 1 2-2h2l1.5-2h7L17 6h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><circle cx="12" cy="12.5" r="3.6"/></svg></button>
+          <button class="cgs-ib" id="go" type="button" data-tip="Stop (Space)" aria-label="Stop or go"></button>
+          <button class="cgs-ib cgs-fs" data-cgs-icon="fullscreen" data-tip="Full screen (F)" aria-label="Full screen"></button>
+          <button class="cgs-ib cgs-fsx" data-cgs-icon="exitFullscreen" data-tip="Exit full screen" aria-label="Exit full screen"></button>
+        </div>
+      </div>
+    </section>
+    <section class="cgs-plate cgs-cpanel" data-key="dots" data-name="dots">
+      <button type="button" class="cgs-ptog" data-tip="Dots" aria-label="Dots"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="12" r="2.2" fill="currentColor" stroke="none"/><circle cx="16" cy="12" r="2.2" fill="currentColor" stroke="none"/><path d="M5 12H2.5M4 10l-1.5 2L4 14M19 12h2.5M20 10l1.5 2-1.5 2M8 8V4.5M16 16v3.5"/></svg></button>
+      <div class="cgs-pbody"><div id="sliders"></div></div>
+    </section>
+  </div>
+</aside>
+<video id="vid" playsinline muted hidden></video>
+
+<script>
+{
+const SLUG = 'electrostatic-dither', KEY = SLUG + '-state';
+const DEF = { fine: 160, zoom: 1, dens: 1, size: 1 };
+const S = { ...DEF };
+try { Object.assign(S, JSON.parse(localStorage.getItem(KEY)) || {}); } catch {}
+const remember = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch {} };
+const $ = id => document.getElementById(id);
+const stage = $('stage');
+let cv = $('view'), ctx = null, gpu = null;   // gpu: the WebGPU engine (gpu.js), or null for the CPU fallback
+let GW = 0, GH = 0, L, D, prevL = null, flow = null, paused = false;
+// Dots don't ride the motion (user, 2026-12-11): no optical flow, so a dot moves only by the forces and dots come and go
+// where the picture changes. Set true to carry them along with the optical flow again.
+const RIDE_FLOW = false;
+
+// ---------- helpers ----------
+function blurSep(src, out, W, H, r, sg) {           // separable gaussian, clamped edges (in place is fine)
+  const k = []; let s = 0; for (let i = -r; i <= r; i++) { const v = Math.exp(-i * i / (2 * sg * sg)); k.push(v); s += v; } for (let i = 0; i < k.length; i++) k[i] /= s;
+  const tmp = new Float32Array(W * H);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { let a = 0; for (let i = -r; i <= r; i++) a += k[i + r] * src[y * W + Math.min(W - 1, Math.max(0, x + i))]; tmp[y * W + x] = a; }
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { let a = 0; for (let i = -r; i <= r; i++) a += k[i + r] * tmp[Math.min(H - 1, Math.max(0, y + i)) * W + x]; out[y * W + x] = a; }
+  return out;
+}
+const bil = (A, W, H, x, y) => { x = Math.min(W - 1.001, Math.max(0, x)); y = Math.min(H - 1.001, Math.max(0, y)); const i = x | 0, j = y | 0, fx = x - i, fy = y - j, p = j * W + i;
+  return (A[p] * (1 - fx) + A[p + 1] * fx) * (1 - fy) + (A[p + W] * (1 - fx) + A[p + W + 1] * fx) * fy; };
+
+// Lucas–Kanade optical flow at half resolution, returned on the full grid (cells per frame)
+function lk(a, b) {
+  const MW = GW >> 1, MH = GH >> 1, n = MW * MH, h0 = new Float32Array(n), h1 = new Float32Array(n);
+  for (let y = 0; y < MH; y++) for (let x = 0; x < MW; x++) { const p = 2 * y * GW + 2 * x, q = y * MW + x;
+    h0[q] = (a[p] + a[p + 1] + a[p + GW] + a[p + GW + 1]) / 4; h1[q] = (b[p] + b[p + 1] + b[p + GW] + b[p + GW + 1]) / 4; }
+  blurSep(h0, h0, MW, MH, 2, 1); blurSep(h1, h1, MW, MH, 2, 1);
+  const P = [0, 1, 2, 3, 4, 5].map(() => new Float32Array(n));
+  for (let y = 0; y < MH; y++) for (let x = 0; x < MW; x++) { const q = y * MW + x, xm = x ? q - 1 : q, xp = x < MW - 1 ? q + 1 : q, ym = y ? q - MW : q, yp = y < MH - 1 ? q + MW : q;
+    const ix = (h0[xp] + h1[xp] - h0[xm] - h1[xm]) / 4, iy = (h0[yp] + h1[yp] - h0[ym] - h1[ym]) / 4, it = h1[q] - h0[q];
+    P[0][q] = ix * ix; P[1][q] = ix * iy; P[2][q] = iy * iy; P[3][q] = ix * it; P[4][q] = iy * it; P[5][q] = it * it; }
+  for (const A of P) blurSep(A, A, MW, MH, 4, 2.5);
+  const u = new Float32Array(n), v = new Float32Array(n), lam = 5e-5;
+  for (let q = 0; q < n; q++) { const a11 = P[0][q] + lam, a12 = P[1][q], a22 = P[2][q] + lam, det = a11 * a22 - a12 * a12;
+    let fu = -(a22 * P[3][q] - a12 * P[4][q]) / det, fv = -(a11 * P[4][q] - a12 * P[3][q]) / det; const m = Math.hypot(fu, fv); if (m > 3) { fu *= 3 / m; fv *= 3 / m; }
+    const cf = P[5][q] / (P[5][q] + 3e-4); u[q] = fu * cf; v[q] = fv * cf; }   // no motion energy, no flow (camera noise)
+  const U = new Float32Array(GW * GH), V = new Float32Array(GW * GH);
+  for (let y = 0; y < GH; y++) for (let x = 0; x < GW; x++) { const sx = x / 2 - .25, sy = y / 2 - .25; U[y * GW + x] = 2 * bil(u, MW, MH, sx, sy); V[y * GW + x] = 2 * bil(v, MW, MH, sx, sy); }
+  return { U, V };
+}
+
+// ---------- electrostatic particles (Schmaltz et al. 2010) ----------
+// CPU fallback for browsers without WebGPU; gpu.js does the same steps on the GPU.
+// Dots are pulled toward dark, pushed off each other, and born (up to NBIRTH per 8×8 block per frame) or retired (one per block)
+// only where needed. A new dot grows in and a retired one shrinks away over 1/LSTEP frames, so dots come and go smoothly.
+const RHO = .3, LSTEP = .125, NBIRTH = 3;   // RHO: dots per cell at full black
+// POLY: each dot gets its own fixed reach, ±POLY of the usual; equal dots pack into hexagonal patches that read as lines,
+// mixed sizes can't (as in glass vs. crystal). Fixed per dot, so it adds no flicker. 0 = all alike.
+const POLY = .15;
+let px, py, pl, pst, ps, np = 0;             // position, life (size 0..1), state (1 live, 2 shrinking away), reach factor
+function initParticles() { const c = GW * GH; px = new Float32Array(c); py = new Float32Array(c); pl = new Float32Array(c); pst = new Uint8Array(c); ps = new Float32Array(c); np = 0; }
+function step() {
+  const W = GW, H = GH, n = W * H;
+  for (let p = np - 1; p >= 0; p--) {
+    if (pst[p] === 2) { pl[p] -= LSTEP; if (pl[p] <= 0) { np--; px[p] = px[np]; py[p] = py[np]; pl[p] = pl[np]; pst[p] = pst[np]; ps[p] = ps[np]; continue; } }
+    else pl[p] = Math.min(1, pl[p] + LSTEP);
+    if (flow) { px[p] += bil(flow.U, W, H, px[p], py[p]); py[p] += bil(flow.V, W, H, px[p], py[p]); }
+    px[p] = Math.min(W - .01, Math.max(0, px[p])); py[p] = Math.min(H - .01, Math.max(0, py[p]));
+  }
+  const T = new Float32Array(n); for (let i = 0; i < n; i++) T[i] = RHO * D[i]; blurSep(T, T, W, H, 6, 2.5);
+  const bs = 8, nbx = Math.ceil(W / bs), nby = Math.ceil(H / bs), nb = nbx * nby, cnt = new Float32Array(nb), tgt = new Float32Array(nb), who = new Int32Array(nb).fill(-1);
+  for (let i = 0; i < n; i++) tgt[((i / W | 0) / bs | 0) * nbx + ((i % W) / bs | 0)] += RHO * D[i];
+  for (let p = 0; p < np; p++) { if (pst[p] !== 1) continue;
+    const b = (py[p] / bs | 0) * nbx + (px[p] / bs | 0); cnt[b]++; if (who[b] < 0 || Math.random() < 1 / cnt[b]) who[b] = p; }
+  for (let b = 0; b < nb; b++) { const d = tgt[b] - cnt[b];
+    if (d > .7) { const bx = (b % nbx) * bs, by = (b / nbx | 0) * bs; let made = 0;
+      for (let t = 0; t < 16 && made < Math.min(NBIRTH, Math.round(d)) && np < px.length; t++) { const x = bx + Math.random() * bs, y = by + Math.random() * bs;
+        if (x < W && y < H && Math.random() < D[(y | 0) * W + (x | 0)]) { px[np] = x; py[np] = y; pl[np] = 0; pst[np] = 1; ps[np] = 1 + POLY * (2 * Math.random() - 1); np++; made++; } } }
+    else if (d < -.7 && who[b] >= 0) pst[who[b]] = 2; }
+  for (let it = 0; it < 2; it++) {
+    const P = new Float32Array(n); for (let p = 0; p < np; p++) if (pst[p] === 1) P[(py[p] | 0) * W + (px[p] | 0)] += 1; blurSep(P, P, W, H, 6, 2.5);
+    const phi = new Float32Array(n); for (let i = 0; i < n; i++) phi[i] = P[i] - T[i];
+    const cs = 4, gx = Math.ceil(W / cs), gy = Math.ceil(H / cs), head = new Int32Array(gx * gy).fill(-1), next = new Int32Array(np);
+    for (let p = 0; p < np; p++) { if (pst[p] !== 1) continue; const c = (py[p] / cs | 0) * gx + (px[p] / cs | 0); next[p] = head[c]; head[c] = p; }
+    const fx = new Float32Array(np), fy = new Float32Array(np);
+    for (let p = 0; p < np; p++) { if (pst[p] !== 1) continue; const x = px[p], y = py[p];
+      fx[p] = -4 * (bil(phi, W, H, x + 1, y) - bil(phi, W, H, x - 1, y)); fy[p] = -4 * (bil(phi, W, H, x, y + 1) - bil(phi, W, H, x, y - 1));
+      const R = Math.min(4, 1.15 / Math.sqrt(Math.max(bil(T, W, H, x, y), .02))), cx = x / cs | 0, cy = y / cs | 0;
+      for (let j = cy - 1; j <= cy + 1; j++) for (let i = cx - 1; i <= cx + 1; i++) { if (i < 0 || j < 0 || i >= gx || j >= gy) continue;
+        for (let q = head[j * gx + i]; q >= 0; q = next[q]) { if (q === p) continue; const dx = x - px[q], dy = y - py[q], d = Math.hypot(dx, dy);
+          const Rq = Math.min(4, R * (ps[p] + ps[q]) / 2); if (d < Rq && d > 1e-4) { const f = .35 * (1 - d / Rq) / d; fx[p] += f * dx; fy[p] += f * dy; } } } }
+    for (let p = 0; p < np; p++) { const m = Math.hypot(fx[p], fy[p]); if (m < .06) continue; const s = (m > .4 ? .4 / m : 1) * (1 - .06 / m);   // dead zone: settled dots stay put
+      px[p] = Math.min(W - .01, Math.max(0, px[p] + fx[p] * s)); py[p] = Math.min(H - .01, Math.max(0, py[p] + fy[p] * s)); } }
+  draw();
+}
+// density d: the grid is d× as fine, so a cell is 1/d as wide; radius in cells × d^1.5 makes the drawn dot √d of its size at d = 1
+// dot size: the drawn radius only (the repulsive reach, and so the spacing, is unchanged)
+const dotK = () => S.dens ** 1.5 * S.size;
+function draw() {
+  if (gpu) return gpu.draw();
+  const sx = cv.width / GW, sy = cv.height / GH, r = Math.sqrt(sx * sy / (Math.PI * RHO)) * dotK();
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height); ctx.fillStyle = 'rgb(22,24,29)'; ctx.beginPath();
+  for (let p = 0; p < np; p++) { const l = pl[p], k = r * Math.sqrt(l * l * (3 - 2 * l)), x = px[p] * sx, y = py[p] * sy; if (k < .2) continue; ctx.moveTo(x + k, y); ctx.arc(x, y, k, 0, 6.2832); }   // area eases in/out
+  ctx.fill();
+}
+
+// ---------- sliders ----------
+const SL = [
+  { k: 'zoom', lab: 'Zoom', min: 1, max: 4, step: .25, fmt: v => (+v).toFixed(2), tip: 'Enlarge the dots and the picture (cropped to the middle)' },
+  { k: 'dens', lab: 'Density', min: .2, max: 1, step: .05, fmt: v => (+v).toFixed(2), tip: 'Lower: fewer dots, spaced wider and drawn smaller' },
+  { k: 'size', lab: 'Dot size', min: .3, max: 2, step: .05, fmt: v => (+v).toFixed(2), tip: 'How big each dot is drawn; spacing (the push between dots) stays the same' },
+  { k: 'fine', lab: 'Fineness', min: 60, max: 1200, step: 20, fmt: v => v, tip: 'Smaller, more numerous dots: cells across the view at zoom 1' },
+];
+const inputs = {};
+for (const s of SL) {
+  const r = document.createElement('div'); r.className = 'row'; r.dataset.tip = s.tip;
+  r.innerHTML = `<label for="sl-${s.k}">${s.lab}</label><input id="sl-${s.k}" type="range" min="${s.min}" max="${s.max}" step="${s.step}"><output></output>`;
+  const inp = inputs[s.k] = r.querySelector('input'), out = r.querySelector('output'); inp.value = S[s.k]; out.textContent = s.fmt(S[s.k]);
+  inp.oninput = () => { S[s.k] = +inp.value; out.textContent = s.fmt(S[s.k]); remember();
+    if (s.k === 'size' && paused && GW) { if (gpu) gpu.setDot(dotK()); draw(); } };   // stopped: show the new size at once
+  inp.ondblclick = () => { inp.value = DEF[s.k]; inp.oninput(); };
+  $('sliders').appendChild(r);
+}
+
+// ---------- source: webcam, or a moving test scene ----------
+const vid = $('vid'), src = document.createElement('canvas'), sg = src.getContext('2d', { willReadFrequently: true });
+let stream = null;
+async function camOn() {
+  try { stream = await navigator.mediaDevices.getUserMedia({ video: { width: 1280, height: 720, facingMode: 'user' }, audio: false });
+    vid.srcObject = stream; await vid.play(); $('cam').classList.add('on'); }
+  catch { cgsUI.toast('No camera here: showing a test scene', 2600); camOff(); }
+}
+function camOff() { if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; vid.srcObject = null; $('cam').classList.remove('on'); }
+$('cam').onclick = () => { $('cam').blur(); stream ? camOff() : camOn(); };
+
+function testScene(g, W, H, t) {
+  const gr = g.createLinearGradient(0, 0, W, 0); gr.addColorStop(0, '#000'); gr.addColorStop(1, '#fff'); g.fillStyle = gr; g.fillRect(0, 0, W, H);
+  const x = W * (.5 + .3 * Math.sin(t * .7)), y = H * (.45 + .25 * Math.sin(t * 1.1)), r = Math.min(W, H) * .25, rg = g.createRadialGradient(x - r * .4, y - r * .4, r * .1, x, y, r);
+  rg.addColorStop(0, '#fff'); rg.addColorStop(1, '#333'); g.fillStyle = rg; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill();
+  g.save(); g.translate(W * .5, H * .8); g.rotate(t * .5); g.fillStyle = '#777'; g.fillRect(-W * .3, -H * .04, W * .6, H * .08); g.restore();
+}
+function grab() {
+  if (src.width !== GW || src.height !== GH) { src.width = GW; src.height = GH; }
+  if (!stream) { sg.save(); sg.translate(GW / 2, GH / 2); sg.scale(S.zoom, S.zoom); sg.translate(-GW / 2, -GH / 2); testScene(sg, GW, GH, performance.now() / 1000); sg.restore(); }
+  else { const w = vid.videoWidth, h = vid.videoHeight; if (!w) return false;
+    const A = GW / GH; let cw = w, ch = h; if (w / h > A) cw = h * A; else ch = w / A;   // crop to the view's shape, then to the middle 1/zoom
+    cw /= S.zoom; ch /= S.zoom;
+    sg.save(); sg.translate(GW, 0); sg.scale(-1, 1); sg.drawImage(vid, (w - cw) / 2, (h - ch) / 2, cw, ch, 0, 0, GW, GH); sg.restore(); }
+  const d = sg.getImageData(0, 0, GW, GH).data;
+  for (let i = 0, j = 0; i < GW * GH; i++, j += 4) { L[i] = (.2126 * d[j] + .7152 * d[j + 1] + .0722 * d[j + 2]) / 255; D[i] = 1 - L[i]; }
+  return true;
+}
+
+// ---------- stop / go ----------
+function setGo(p) { paused = p; $('go').innerHTML = cgsUI.icons[p ? 'go' : 'stop']; $('go').dataset.tip = (p ? 'Go' : 'Stop') + ' (Space)'; $('go').blur(); }
+$('go').onclick = () => setGo(!paused);
+addEventListener('keydown', e => { if (e.code === 'Space' && e.target.tagName !== 'INPUT') { e.preventDefault(); setGo(!paused); } });
+
+// ---------- main loop ----------
+let lastT = 0;
+const even = v => Math.max(8, 2 * Math.round(v / 2));
+function frame(t) {
+  requestAnimationFrame(frame);
+  // the picture: a white card under the title, clear of the gallery button and badge
+  const fs = !!(document.fullscreenElement || document.webkitFullscreenElement), top = fs ? 20 : (innerWidth <= 700 ? 56 : 78), bot = fs ? 20 : 76;
+  const vw = Math.max(0, stage.clientWidth - 40), vh = Math.max(0, stage.clientHeight - top - bot);
+  const dpr = Math.min(2, devicePixelRatio || 1), cw = Math.round(vw * dpr), ch = Math.round(vh * dpr);
+  if (!cw || !ch) return;
+  if (cv.width !== cw || cv.height !== ch) { cv.width = cw; cv.height = ch; Object.assign(cv.style, { left: '20px', top: top + 'px', width: vw + 'px', height: vh + 'px' }); if (GW && (gpu || np)) draw(); }
+  if (paused || t - lastT < 30) return; lastT = t;
+  // zoom: fewer, bigger dots, from the middle 1/zoom of the picture; density: fewer cells (wider spacing), dots drawn smaller
+  const w = even(S.fine * S.dens / S.zoom), h = even(w * ch / cw);
+  if (gpu && gpu.lost) { useCpu('The GPU stopped: using the CPU'); return; }
+  if (gpu && gpu.busy) return;                                // GPU still on the last frame: skip, don't queue up
+  if (w !== GW || h !== GH) { GW = w; GH = h; L = new Float32Array(GW * GH); D = new Float32Array(GW * GH); prevL = null; gpu ? gpu.resize(GW, GH) : initParticles(); }
+  if (!grab()) return;
+  if (gpu) gpu.setDot(dotK());
+  const pl = RIDE_FLOW ? prevL : null;
+  if (gpu) gpu.step(L, pl);
+  else { flow = pl ? lk(pl, L) : null; step(); }
+  prevL = L.slice();
+}
+
+// ---------- standards: collapsible panels, full screen, copy state ----------
+cgsUI.cpanels({ root: '#cp', key: SLUG + '-panels', defaultOpen: ['camera', 'dots'] });
+cgsUI.fullscreen();
+cgsUI.copyState({ name: 'Electrostatic Dither', slug: SLUG, collect: () => ({ ...S, camera: !!stream, engine: gpu ? 'webgpu' : 'cpu' }) });
+setGo(false);
+// engine: WebGPU if the browser has it (fineness up to 1200), else the CPU (up to 480)
+function useCpu(msg) {
+  gpu = null; ctx = cv.getContext('2d');
+  if (!ctx) { cv.remove(); cv = document.createElement('canvas'); cv.id = 'view'; cv.setAttribute('aria-label', 'Dithered video'); stage.appendChild(cv); ctx = cv.getContext('2d'); }   // canvas already taken by WebGPU
+  GW = GH = 0; setMax(480); if (msg) cgsUI.toast(msg, 3000);
+}
+function setMax(mx) { inputs.fine.max = mx; if (S.fine > mx) { inputs.fine.value = mx; inputs.fine.oninput(); } }
+(async () => {
+  try { gpu = await makeGpuEngine(cv, RHO); } catch (e) { console.warn(e); gpu = null; }
+  window.electrostaticDither = { get engine() { return gpu ? 'webgpu' : 'cpu'; }, get frames() { return gpu ? gpu.frames : null; } };   // for measuring
+  if (gpu) setMax(1200); else useCpu('No WebGPU in this browser: using the CPU (slower)');
+  camOn();
+  requestAnimationFrame(frame);
+})();
+}
+</script>
+<script src="https://chaimgoodmanstrauss.com/gallery-button.js" defer></script>
+<script src="https://chaimgoodmanstrauss.com/under-construction.js" defer></script>
+</body>
+</html>
