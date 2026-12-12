@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>Electrostatic Dither</title>
 <meta name="claude:search" content="Live webcam video dithered into black dots by electrostatic halftoning (Schmaltz et al. 2010): dots are particles pulled toward dark areas, pushed off each other, and grown in or shrunk away only where the picture changes, so the dots stay still from frame to frame. Halftone mode lays separate layers of translucent dots over each other, in black or in cyan, magenta, yellow and black; Together mode makes all the dots of every layer push each other apart. Zoom and fineness sliders.">
-<link rel="stylesheet" href="https://chaimgoodmanstrauss.com/cgs-ui.css?v=2026121001">
-<script src="https://chaimgoodmanstrauss.com/cgs-ui.js?v=2026121001"></script>
+<link rel="stylesheet" href="https://chaimgoodmanstrauss.com/cgs-ui.css?v=2026121112">
+<script src="https://chaimgoodmanstrauss.com/cgs-ui.js?v=2026121112"></script>
 <script src="gpu.js?v=2026121101"></script>
 <!--
   One file. S = settings (remembered). Source (webcam, or a moving test scene when there is no camera) is cropped to the
@@ -33,7 +33,22 @@
 </div>
 <div class="cgs-apptitle"><h1 class="cgs-big">Electrostatic Dither</h1>
   <div class="cgs-titlelinks">
-    <a href="https://scholar.google.com/scholar?q=Electrostatic+halftoning+Schmaltz+Gwosdek+Bruhn+Weickert" target="_blank" rel="noopener">Based on Electrostatic halftoning (2010), by Schmaltz, Gwosdek, Bruhn and Weickert.</a>
+    <a class="cgs-cite" href="https://scholar.google.com/scholar?q=Electrostatic+halftoning+Schmaltz+Gwosdek+Bruhn+Weickert" target="_blank" rel="noopener">Based on Electrostatic halftoning (2010), by Schmaltz, Gwosdek, Bruhn and Weickert.</a>
+    <details class="cgs-more"><summary>Further info: other ways to dither video</summary>
+      <div class="cgs-morebody">
+        <p>We ran seven methods side by side on moving video and measured flicker: the share of pixels that change from one frame to the next.</p>
+        <ul>
+          <li><b>Floyd–Steinberg</b> (error spread to neighbours): 21%, the worst.</li>
+          <li><b>Bayer</b> (fixed 8×8 threshold grid): 0.5%.</li>
+          <li><b>Blue noise</b> (fixed random-looking threshold): 0.5%.</li>
+          <li><b>Moving mask</b> (blue noise dragged along with the motion): 10%.</li>
+          <li><b>Electrostatic dots</b> (this app): 5%.</li>
+          <li><b>Direct binary search</b> (keep last frame, flip only dots that help): 1%.</li>
+          <li><b>Reaction–diffusion</b> (a chemical spot pattern): 0.8%.</li>
+        </ul>
+        <p>Fixed patterns flicker least but look like a screen door. Moving dots look natural, though the count also includes real motion.</p>
+      </div>
+    </details>
   </div>
 </div>
 
@@ -52,7 +67,7 @@
       </div>
     </section>
     <section class="cgs-plate cgs-cpanel" data-key="dots" data-name="dots">
-      <button type="button" class="cgs-ptog" data-tip="Dots" aria-label="Dots"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="12" r="2.2" fill="currentColor" stroke="none"/><circle cx="16" cy="12" r="2.2" fill="currentColor" stroke="none"/><path d="M5 12H2.5M4 10l-1.5 2L4 14M19 12h2.5M20 10l1.5 2-1.5 2M8 8V4.5M16 16v3.5"/></svg></button>
+      <button type="button" class="cgs-ptog" data-tip="Dots" aria-label="Dots"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="translate(1 .5)"><circle cx="8.5" cy="11" r="2.2" fill="currentColor" stroke="none"/><circle cx="12.83" cy="13.5" r="2.2" fill="currentColor" stroke="none"/><path d="M1.8 11H5.3M3.9 9.4L5.5 11L3.9 12.6M15.6 15.1L19.93 17.6M17.74 18.19L19.93 17.6L19.34 15.41M10.1 8.23L12 4.94M12.59 7.13L12 4.94L9.81 5.53"/></g></svg></button>
       <div class="cgs-pbody"><div id="modes"><div class="cgs-icons cgs-choices" id="kind"></div><div class="cgs-icons cgs-choices" id="ink"></div></div><div id="sliders"></div></div>
     </section>
   </div>
@@ -326,6 +341,7 @@ function setMax(mx) { inputs.fine.max = mx; if (S.fine > mx) { inputs.fine.value
 }
 </script>
 <script src="https://chaimgoodmanstrauss.com/gallery-button.js" defer></script>
+<script src="https://chaimgoodmanstrauss.com/cgs-visit.js" data-app="electrostatic-dither" defer></script>
 <script src="https://chaimgoodmanstrauss.com/under-construction.js" defer></script>
 </body>
 </html>

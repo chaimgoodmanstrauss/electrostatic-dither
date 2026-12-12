@@ -1,0 +1,2 @@
+[2026-12-11 22:04] Q: Which hover boxes become 0.3 s: data-tip button tips (were 2 s), data-info boxes (were 0.25 s), or both? A: Both.
+[2026-12-11 22:04] Q: Which dither app? A: all apps.
