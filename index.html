@@ -20,7 +20,7 @@
   .cgs-stage { background:#170630; }
   #stage { touch-action:none; }   /* two-finger pinches zoom the picture, not the page */
   #view { position:absolute; background:#fff; border-radius:4px; box-shadow:0 6px 24px rgba(0,0,0,.35); }
-  #modes { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:4px; }   /* the two choices (dots / halftone / together, black / colour) side by side */
+  #modes { display:flex; flex-wrap:wrap; gap:8px; margin:12px 0 4px; }   /* the mode choice (black and white / CMYK) */
   .row { display:grid; grid-template-columns:38% minmax(0,1fr) 2.8em; align-items:center; gap:6px; padding:5px 4px; }
   .row input { width:100%; margin:0; accent-color:var(--cgs-accent); height:32px; }
   .row output { font-size:var(--cgs-small); color:var(--cgs-accent); text-align:right; font-variant-numeric:tabular-nums; }
@@ -34,52 +34,35 @@
 <div class="cgs-apptitle"><h1 class="cgs-big">Electrostatic Dither</h1>
   <div class="cgs-titlelinks">
     <a class="cgs-cite" href="https://scholar.google.com/scholar?q=Electrostatic+halftoning+Schmaltz+Gwosdek+Bruhn+Weickert" target="_blank" rel="noopener">Based on Electrostatic halftoning (2010), by Schmaltz, Gwosdek, Bruhn and Weickert.</a>
-    <details class="cgs-more"><summary>Further info: other ways to dither video</summary>
-      <div class="cgs-morebody">
-        <p>We ran seven methods side by side on moving video and measured flicker: the share of pixels that change from one frame to the next.</p>
-        <ul>
-          <li><b>Floyd–Steinberg</b> (error spread to neighbours): 21%, the worst.</li>
-          <li><b>Bayer</b> (fixed 8×8 threshold grid): 0.5%.</li>
-          <li><b>Blue noise</b> (fixed random-looking threshold): 0.5%.</li>
-          <li><b>Moving mask</b> (blue noise dragged along with the motion): 10%.</li>
-          <li><b>Electrostatic dots</b> (this app): 5%.</li>
-          <li><b>Direct binary search</b> (keep last frame, flip only dots that help): 1%.</li>
-          <li><b>Reaction–diffusion</b> (a chemical spot pattern): 0.8%.</li>
-        </ul>
-        <p>Fixed patterns flicker least but look like a screen door. Moving dots look natural, though the count also includes real motion.</p>
-      </div>
-    </details>
   </div>
 </div>
 
 <aside class="cgs-panel">
   <div class="cgs-paneltitle"><h2 class="cgs-pbig">Stable<br>Halftones</h2><h3>from dots<br>that push apart</h3></div>
-  <div class="cgs-cpanels" id="cp">
-    <section class="cgs-plate cgs-cpanel" data-key="camera" data-name="camera">
-      <button type="button" class="cgs-ptog" data-tip="Camera" aria-label="Camera"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8a2 2 0 0 1 2-2h2l1.5-2h7L17 6h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><circle cx="12" cy="12.5" r="3.6"/></svg></button>
-      <div class="cgs-pbody">
-        <div class="cgs-icons cgs-big" style="--cgs-cols:3">
-          <button class="cgs-ib" id="cam" type="button" data-tip="Webcam on / off (asks permission the first time)" aria-label="Webcam on or off"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8a2 2 0 0 1 2-2h2l1.5-2h7L17 6h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><circle cx="12" cy="12.5" r="3.6"/></svg></button>
-          <button class="cgs-ib" id="go" type="button" data-tip="Stop (Space)" aria-label="Stop or go"></button>
-          <button class="cgs-ib cgs-fs" data-cgs-icon="fullscreen" data-tip="Full screen (F)" aria-label="Full screen"></button>
-          <button class="cgs-ib cgs-fsx" data-cgs-icon="exitFullscreen" data-tip="Exit full screen" aria-label="Exit full screen"></button>
-        </div>
-      </div>
-    </section>
-    <section class="cgs-plate cgs-cpanel" data-key="dots" data-name="dots">
-      <button type="button" class="cgs-ptog" data-tip="Dots" aria-label="Dots"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="translate(1 .5)"><circle cx="8.5" cy="11" r="2.2" fill="currentColor" stroke="none"/><circle cx="12.83" cy="13.5" r="2.2" fill="currentColor" stroke="none"/><path d="M1.8 11H5.3M3.9 9.4L5.5 11L3.9 12.6M15.6 15.1L19.93 17.6M17.74 18.19L19.93 17.6L19.34 15.41M10.1 8.23L12 4.94M12.59 7.13L12 4.94L9.81 5.53"/></g></svg></button>
-      <div class="cgs-pbody"><div id="modes"><div class="cgs-icons cgs-choices" id="kind"></div><div class="cgs-icons cgs-choices" id="ink"></div></div><div id="sliders"></div></div>
-    </section>
-  </div>
+  <section class="cgs-plate" id="controls">   <!-- one panel, always open, no icon (user, 2026-12-11) -->
+    <div class="cgs-icons cgs-big cgs-well" style="--cgs-cols:3">
+      <button class="cgs-ib" id="cam" type="button" data-tip="Webcam on / off (asks permission the first time)" aria-label="Webcam on or off"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8a2 2 0 0 1 2-2h2l1.5-2h7L17 6h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><circle cx="12" cy="12.5" r="3.6"/></svg></button>
+      <button class="cgs-ib" id="go" type="button" data-tip="Stop (Space)" aria-label="Stop or go"></button>
+      <button class="cgs-ib cgs-fs" data-cgs-icon="fullscreen" data-tip="Full screen (F)" aria-label="Full screen"></button>
+      <button class="cgs-ib cgs-fsx" data-cgs-icon="exitFullscreen" data-tip="Exit full screen" aria-label="Exit full screen"></button>
+    </div>
+    <div id="modes"><div class="cgs-icons cgs-choices" id="mode"></div></div>
+    <div id="sliders"></div>
+  </section>
 </aside>
 <video id="vid" playsinline muted hidden></video>
 
 <script>
 {
 const SLUG = 'electrostatic-dither', KEY = SLUG + '-state';
-const DEF = { fine: 160, zoom: 1, dens: 1, size: 1, kind: 'dots', ink: 'bw' };
+const DEF = { fine: 160, zoom: 1, dens: 1, size: 1, mode: 'bw' };
 const S = { ...DEF };
 try { Object.assign(S, JSON.parse(localStorage.getItem(KEY)) || {}); } catch {}
+// two modes (user, 2026-12-11), replacing the kind × ink buttons: bw = one layer of solid black dots that push apart;
+// cmyk = C, M, Y, K layers whose dots all push each other apart, multiplied where they still overlap
+const MODES = { bw: { kind: 'dots', ink: 'bw' }, cmyk: { kind: 'mix', ink: 'color' } };
+if (!MODES[S.mode]) S.mode = S.ink === 'color' ? 'cmyk' : 'bw';   // state saved before the two modes
+Object.assign(S, MODES[S.mode]);
 const remember = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch {} };
 const $ = id => document.getElementById(id);
 const stage = $('stage');
@@ -232,13 +215,15 @@ for (const s of SL) {
 }
 
 const ico = b => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${b}</svg>`;
-cgsUI.choices({ el: '#kind', cols: 3, value: S.kind, onPick: k => { S.kind = k; remember(); makeLayers(); }, items: [
-  { key: 'dots', name: 'Dots', tip: 'one layer of solid dots', icon: ico('<circle cx="8" cy="9" r="3.2" fill="currentColor" stroke="none"/><circle cx="16" cy="9" r="3.2" fill="currentColor" stroke="none"/><circle cx="12" cy="16.5" r="3.2" fill="currentColor" stroke="none"/>') },
-  { key: 'half', name: 'Halftone', tip: 'separate layers of translucent dots over each other', icon: ico('<circle cx="9.5" cy="10" r="5.5" fill="currentColor" fill-opacity=".35"/><circle cx="14.5" cy="14" r="5.5" fill="currentColor" fill-opacity=".35"/>') },
-  { key: 'mix', name: 'Together', tip: 'the same layers, but all the dots, of every colour, push each other apart', icon: ico('<circle cx="6" cy="12" r="3" fill="currentColor" fill-opacity=".35"/><circle cx="18" cy="12" r="3" fill="currentColor" fill-opacity=".35"/><path d="M10 12h4M11.5 10l-1.5 2 1.5 2M12.5 10l1.5 2-1.5 2"/>') } ] });
-cgsUI.choices({ el: '#ink', cols: 2, value: S.ink, onPick: k => { S.ink = k; remember(); makeLayers(); }, items: [
-  { key: 'bw', name: 'Black and white', icon: ico('<circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor" stroke="none"/>') },
-  { key: 'color', name: 'Colour', tip: 'cyan, magenta, yellow and black dots', icon: ico('<circle cx="12" cy="8.5" r="5"/><circle cx="8.5" cy="14.5" r="5"/><circle cx="15.5" cy="14.5" r="5"/>') } ] });
+// icons: a little black stipple getting sparser to the right; a little CMYK stipple, overlaps multiplied
+const bwDots = [[4,4.5],[7.5,4],[5.5,7.5],[3.8,10.5],[7.2,10],[5.3,13.5],[3.9,17],[7.4,16.5],[5.6,20],[11,6],[12,11.5],[10.6,15.5],[12.2,19.6],[16.5,8],[17,16.5],[20.3,12.2]];
+const cmykDots = [['C',6,6],['M',10,5],['Y',8.2,9.6],['K',13.5,8.5],['M',5,12.5],['C',11,13.5],['Y',17.5,5.5],['C',19,10.5],['K',8,17],['Y',14.5,15.5],['M',18.5,16.2],['C',5.5,19.5],['M',12.5,19.6],['Y',19.5,20.5]];
+const hex = v => '#' + v.map(c => Math.round(255 * c).toString(16).padStart(2, '0')).join('');
+cgsUI.choices({ el: '#mode', cols: 2, value: S.mode, onPick: k => { S.mode = k; Object.assign(S, MODES[k]); remember(); makeLayers(); }, items: [
+  { key: 'bw', name: 'Black and white', tip: 'black dots that push each other apart',
+    icon: ico(bwDots.map(([x, y]) => `<circle cx="${x}" cy="${y}" r="1.5" fill="currentColor" stroke="none"/>`).join('')) },
+  { key: 'cmyk', name: 'CMYK', tip: 'cyan, magenta, yellow and black dots that all push each other apart; where they still overlap, the inks mix',
+    icon: ico(`<g style="isolation:isolate">${cmykDots.map(([k, x, y]) => `<circle cx="${x}" cy="${y}" r="2.2" fill="${hex(INKS[k])}" fill-opacity=".9" stroke="none" style="mix-blend-mode:multiply"/>`).join('')}</g>`) } ] });
 makeLayers();
 
 // ---------- zoom by wheel / trackpad pinch / two-finger touch pinch on the picture (user, 2026-12-11) ----------
@@ -319,8 +304,7 @@ function frame(t) {
   prevL = L.slice(); if (RIDE_FLOW) LY[0].prevL = LY[0].L.slice();
 }
 
-// ---------- standards: collapsible panels, full screen, copy state ----------
-cgsUI.cpanels({ root: '#cp', key: SLUG + '-panels', defaultOpen: ['camera', 'dots'] });
+// ---------- standards: full screen, copy state ----------
 cgsUI.fullscreen();
 cgsUI.copyState({ name: 'Electrostatic Dither', slug: SLUG, collect: () => ({ ...S, layers: LY.length, camera: !!stream, engine: gpu ? 'webgpu' : 'cpu' }) });
 setGo(false);
