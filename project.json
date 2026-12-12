@@ -1,8 +1,9 @@
 {
   "name": "Electrostatic Dither",
   "cat": "Gadgets",
-  "icon": "",
+  "icon": "star",
   "desc": "Dither your camera feed with stable halftone dithers",
   "path": "electrostatic-dither/",
-  "live": false
+  "live": true,
+  "img": "icons/electrostatic-dither.jpg"
 }
