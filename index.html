@@ -21,9 +21,8 @@
   #stage { touch-action:none; }   /* two-finger pinches zoom the picture, not the page */
   #view { position:absolute; background:#fff; border-radius:4px; box-shadow:0 6px 24px rgba(0,0,0,.35); }
   #modes { display:flex; flex-wrap:wrap; gap:8px; margin:12px 0 4px; }   /* the mode choice (black and white / CMYK) */
-  .row { display:grid; grid-template-columns:38% minmax(0,1fr) 2.8em; align-items:center; gap:6px; padding:5px 4px; }
+  .row { display:grid; grid-template-columns:38% minmax(0,1fr); align-items:center; gap:6px; padding:5px 4px; }   /* no value readout (ui-core rule 24): the value is in the hover tip */
   .row input { width:100%; margin:0; accent-color:var(--cgs-accent); height:32px; }
-  .row output { font-size:var(--cgs-small); color:var(--cgs-accent); text-align:right; font-variant-numeric:tabular-nums; }
 </style>
 </head>
 <body class="cgs-app">
@@ -55,7 +54,7 @@
 <script>
 {
 const SLUG = 'electrostatic-dither', KEY = SLUG + '-state';
-const DEF = { fine: 160, zoom: 1, dens: 1, size: 1, mode: 'bw' };
+const DEF = { fine: 700, zoom: 1.3, dens: .6, size: 1.5, mode: 'cmyk' };   // user's state, 2026-12-13
 const S = { ...DEF };
 try { Object.assign(S, JSON.parse(localStorage.getItem(KEY)) || {}); } catch {}
 // two modes (user, 2026-12-11), replacing the kind × ink buttons: bw = one layer of solid black dots that push apart;
@@ -205,10 +204,11 @@ const SL = [
 ];
 const inputs = {};
 for (const s of SL) {
-  const r = document.createElement('div'); r.className = 'row'; r.dataset.tip = s.tip;
-  r.innerHTML = `<label for="sl-${s.k}">${s.lab}</label><input id="sl-${s.k}" type="range" min="${s.min}" max="${s.max}" step="${s.step}"><output></output>`;
-  const inp = inputs[s.k] = r.querySelector('input'), out = r.querySelector('output'); inp.value = S[s.k]; out.textContent = s.fmt(S[s.k]);
-  inp.oninput = () => { S[s.k] = +inp.value; out.textContent = s.fmt(S[s.k]); remember();
+  const r = document.createElement('div'); r.className = 'row';
+  r.innerHTML = `<label for="sl-${s.k}">${s.lab}</label><input id="sl-${s.k}" type="range" min="${s.min}" max="${s.max}" step="${s.step}">`;
+  const inp = inputs[s.k] = r.querySelector('input'), tip = () => { r.dataset.tip = `${s.lab} ${s.fmt(S[s.k])}: ${s.tip}`; };   // value in the tip, not beside the slider
+  inp.value = S[s.k]; tip();
+  inp.oninput = () => { S[s.k] = +inp.value; tip(); remember();
     if (s.k === 'size' && paused && GW) { if (gpu) gpu.setDot(dotK()); draw(); } };   // stopped: show the new size at once
   inp.ondblclick = () => { inp.value = DEF[s.k]; inp.oninput(); };
   $('sliders').appendChild(r);
