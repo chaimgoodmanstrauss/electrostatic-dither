@@ -4,14 +4,25 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>Electrostatic Dither</title>
+<!-- og:begin (link previews; written by claude-code-sessions/og-tags.py, edit there) -->
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Chaim Goodman-Strauss">
+<meta property="og:title" content="Electrostatic Dither">
+<meta property="og:description" content="Dither your camera feed with stable halftone dithers">
+<meta property="og:url" content="https://chaimgoodmanstrauss.com/electrostatic-dither/">
+<meta property="og:image" content="https://chaimgoodmanstrauss.com/icons/electrostatic-dither.jpg?v=9f2e6505">
+<meta property="og:image:alt" content="Electrostatic Dither">
+<meta name="twitter:card" content="summary">
+<meta name="description" content="Dither your camera feed with stable halftone dithers">
+<!-- og:end -->
 <meta name="claude:search" content="Live webcam video dithered into black dots by electrostatic halftoning (Schmaltz et al. 2010): dots are particles pulled toward dark areas, pushed off each other, and grown in or shrunk away only where the picture changes, so the dots stay still from frame to frame. Halftone mode lays separate layers of translucent dots over each other, in black or in cyan, magenta, yellow and black; Together mode makes all the dots of every layer push each other apart. Zoom and fineness sliders.">
-<link rel="stylesheet" href="https://chaimgoodmanstrauss.com/cgs-ui.css?v=2026121112">
-<script src="https://chaimgoodmanstrauss.com/cgs-ui.js?v=2026121112"></script>
-<script src="gpu.js?v=2026121101"></script>
+<link rel="stylesheet" href="https://chaimgoodmanstrauss.com/cgs-ui.css?v=2026121808">
+<script src="https://chaimgoodmanstrauss.com/cgs-ui.js?v=2026121808"></script>
+<script src="gpu.js?v=202612141715"></script>
 <!--
   One file. S = settings (remembered). Source (webcam, or a moving test scene when there is no camera) is cropped to the
   view's shape and to the middle 1/zoom, sampled on a GW×GH grid (GW = fineness / zoom) -> L (luminance) and one darkness
-  per layer (LY: one black layer; halftone: 3 translucent black ones; colour: C, M, Y, K) -> (optical flow, off: RIDE_FLOW)
+  per layer (LY: one black layer; halftone: 3 translucent black ones; color: C, M, Y, K) -> (optical flow, off: RIDE_FLOW)
   -> each layer's particles step() -> drawn as round dots in the layer's ink. All of that runs on WebGPU (gpu.js) when the
   browser has it; the CPU code below is the fallback.
 -->
@@ -40,8 +51,9 @@
   <div class="cgs-paneltitle"><h2 class="cgs-pbig">Stable<br>Halftones</h2><h3>from dots<br>that push apart</h3></div>
   <section class="cgs-plate" id="controls">   <!-- one panel, always open, no icon (user, 2026-12-11) -->
     <div class="cgs-icons cgs-big cgs-well" style="--cgs-cols:3">
-      <button class="cgs-ib" id="cam" type="button" data-tip="Webcam on / off (asks permission the first time)" aria-label="Webcam on or off"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8a2 2 0 0 1 2-2h2l1.5-2h7L17 6h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><circle cx="12" cy="12.5" r="3.6"/></svg></button>
+      <button class="cgs-ib" id="cam" type="button" data-tip="Webcam on / off (asks permission the first time)" aria-label="Webcam on or off"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8a2 2 0 0 1 2-2h2l1.5-2h7L17 6h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><circle cx="12" cy="12.5" r="3.6"/></svg></button>
       <button class="cgs-ib" id="go" type="button" data-tip="Stop (Space)" aria-label="Stop or go"></button>
+      <button class="cgs-ib" id="save" type="button" data-cgs-icon="save" data-tip="Save the picture as a PNG (S)" aria-label="Save the picture"></button>
       <button class="cgs-ib cgs-fs" data-cgs-icon="fullscreen" data-tip="Full screen (F)" aria-label="Full screen"></button>
       <button class="cgs-ib cgs-fsx" data-cgs-icon="exitFullscreen" data-tip="Exit full screen" aria-label="Exit full screen"></button>
     </div>
@@ -174,19 +186,19 @@ function draw() {
   ctx.globalCompositeOperation = 'source-over';
 }
 
-// ---------- layers: kind (dots / halftone / together) × ink (black / colour) ----------
+// ---------- layers: kind (dots / halftone / together) × ink (black / color) ----------
 // dots: solid ink, a later layer covers an earlier one. halftone: separate layers of translucent dots, each multiplied onto
-// what is under it, so overlaps mix (cyan on yellow reads green) and the black layers build up grey in steps.
+// what is under it, so overlaps mix (cyan on yellow reads green) and the black layers build up gray in steps.
 // together (user, 2026-12-11: "all the dots of all colors interact and repulse"): halftone's layers and inks, but every dot
-// pushes every other, whatever its layer, so the colours sit side by side instead of over each other.
+// pushes every other, whatever its layer, so the colors sit side by side instead of over each other.
 // Each layer's darkness d is what it must cover so the layers together give the picture's tone (ink opacity a: coverage d·a).
 const INKS = { K: [22 / 255, 24 / 255, 29 / 255], C: [0, .63, .89], M: [.93, 0, .55], Y: [1, .93, 0] };
-const HALF_A = .55, HALF_N = 3, COL_A = .85;   // halftone: 3 black layers at 55% (together 91% at most); colour inks at 85%
+const HALF_A = .55, HALF_N = 3, COL_A = .85;   // halftone: 3 black layers at 55% (together 91% at most); color inks at 85%
 let LY = [];
 function makeLayers() {
   const half = S.kind !== 'dots', col = S.ink === 'color';
   const mk = (ink, a, f) => ({ ink: INKS[ink], a, blend: half ? 'mul' : 'over', f });
-  // f(r, g, b, lum) -> this layer's darkness, 0..1. Colour: c, m, y = 1 − r, g, b; k = min of them (all grey goes to black)
+  // f(r, g, b, lum) -> this layer's darkness, 0..1. Color: c, m, y = 1 − r, g, b; k = min of them (all gray goes to black)
   const cmyk = (r, g, b) => { const c = 1 - r, m = 1 - g, y = 1 - b, k = Math.min(c, m, y), w = 1 - k + 1e-6; return [(c - k) / w, (m - k) / w, (y - k) / w, k]; };
   if (col) { const a = half ? COL_A : 1, at = j => (r, g, b) => Math.min(1, cmyk(r, g, b)[j] / a);
     LY = [mk('Y', a, at(2)), mk('M', a, at(1)), mk('C', a, at(0)), mk('K', a, at(3))]; }   // light to dark: with solid ink the darker lies on top
@@ -214,7 +226,7 @@ for (const s of SL) {
   $('sliders').appendChild(r);
 }
 
-const ico = b => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${b}</svg>`;
+const ico = b => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${b}</svg>`;
 // icons: a little black stipple getting sparser to the right; a little CMYK stipple, overlaps multiplied
 const bwDots = [[4,4.5],[7.5,4],[5.5,7.5],[3.8,10.5],[7.2,10],[5.3,13.5],[3.9,17],[7.4,16.5],[5.6,20],[11,6],[12,11.5],[10.6,15.5],[12.2,19.6],[16.5,8],[17,16.5],[20.3,12.2]];
 const cmykDots = [['C',6,6],['M',10,5],['Y',8.2,9.6],['K',13.5,8.5],['M',5,12.5],['C',11,13.5],['Y',17.5,5.5],['C',19,10.5],['K',8,17],['Y',14.5,15.5],['M',18.5,16.2],['C',5.5,19.5],['M',12.5,19.6],['Y',19.5,20.5]];
@@ -257,7 +269,7 @@ $('cam').onclick = () => { $('cam').blur(); stream ? camOff() : camOn(); };
 function testScene(g, W, H, t) {
   const gr = g.createLinearGradient(0, 0, W, 0); gr.addColorStop(0, '#000'); gr.addColorStop(1, '#fff'); g.fillStyle = gr; g.fillRect(0, 0, W, H);
   const x = W * (.5 + .3 * Math.sin(t * .7)), y = H * (.45 + .25 * Math.sin(t * 1.1)), r = Math.min(W, H) * .25, rg = g.createRadialGradient(x - r * .4, y - r * .4, r * .1, x, y, r);
-  rg.addColorStop(0, '#fff'); rg.addColorStop(1, '#a02a33'); g.fillStyle = rg; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill();   // in colour for the colour mode
+  rg.addColorStop(0, '#fff'); rg.addColorStop(1, '#a02a33'); g.fillStyle = rg; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill();   // in color for the color mode
   g.save(); g.translate(W * .5, H * .8); g.rotate(t * .5); g.fillStyle = '#3a7bd5'; g.fillRect(-W * .3, -H * .04, W * .6, H * .08); g.restore();
 }
 function grab() {
@@ -277,6 +289,18 @@ function grab() {
 function setGo(p) { paused = p; $('go').innerHTML = cgsUI.icons[p ? 'go' : 'stop']; $('go').dataset.tip = (p ? 'Go' : 'Stop') + ' (Space)'; $('go').blur(); }
 $('go').onclick = () => setGo(!paused);
 addEventListener('keydown', e => { if (e.code === 'Space' && e.target.tagName !== 'INPUT') { e.preventDefault(); setGo(!paused); } });
+
+// ---------- save: the picture as it is at the press, as a PNG with the state inside ----------
+function save() {
+  $('save').blur(); if (!GW || !cv.width) return;
+  draw();   // WebGPU: the canvas can only be read in the task that drew it
+  const snap = document.createElement('canvas'); snap.width = cv.width; snap.height = cv.height; snap.getContext('2d').drawImage(cv, 0, 0);
+  const state = JSON.stringify({ ...S, camera: !!stream, engine: gpu ? 'webgpu' : 'cpu' });
+  cgsUI.saveFile({ slug: SLUG, name: 'electrostatic-dither.png', types: [{ description: 'PNG image', accept: { 'image/png': ['.png'] } }],
+    blob: async () => { const b = await new Promise(r => snap.toBlob(r, 'image/png')); return new Blob([cgsUI.pngWithState(await b.arrayBuffer(), KEY, state)], { type: 'image/png' }); } });
+}
+$('save').onclick = save;
+addEventListener('keydown', e => { if (e.code === 'KeyS' && !e.metaKey && !e.ctrlKey && !e.altKey && e.target.tagName !== 'INPUT') save(); });
 
 // ---------- main loop ----------
 let lastT = 0;
@@ -326,6 +350,5 @@ function setMax(mx) { inputs.fine.max = mx; if (S.fine > mx) { inputs.fine.value
 </script>
 <script src="https://chaimgoodmanstrauss.com/gallery-button.js" defer></script>
 <script src="https://chaimgoodmanstrauss.com/cgs-visit.js" data-app="electrostatic-dither" defer></script>
-<script src="https://chaimgoodmanstrauss.com/under-construction.js" defer></script>
 </body>
 </html>

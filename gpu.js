@@ -5,7 +5,7 @@
 //   -> free-slot bookkeeping (a new dot grows in and a retired one shrinks away over ~8 frames, so dots come and go smoothly)
 //   -> 2 × [density of particles per layer, blurred, minus T = phi; 4×4-cell buckets; force = -grad phi + short-range repulsion; move]
 //   -> draw every live particle as a round dot in its layer's ink (instanced quads, count from an indirect buffer).
-// Layers (halftone, colour): NL particle families on one grid, each with its own darkness and ink, in one system: every dot
+// Layers (halftone, color): NL particle families on one grid, each with its own darkness and ink, in one system: every dot
 // carries its layer (oKind). Each dot is pulled by its own layer's phi. Repulsion: apart (tog = 0) only within a layer, so the
 // layers lie over each other independently; together (tog = 1) every dot pushes every other, whatever its layer, and the
 // reach comes from all the layers' targets added up. Drawn 'mul' (translucent ink multiplied onto what is under it) or 'over'.
